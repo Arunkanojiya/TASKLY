@@ -1,19 +1,45 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
-import { ShieldCheck, ArrowLeft, ArrowRight, Loader2, Mail } from "lucide-react";
+import {
+  ShieldCheck,
+  ArrowLeft,
+  ArrowRight,
+  Loader2,
+  Mail,
+  RotateCw,
+  AlertCircle,
+} from "lucide-react";
 import AuthLayout from "./AuthLayout";
 
 const API_URL = "https://taskly-1i5r.onrender.com/api/users";
 const OTP_LENGTH = 6;
 
-const OtpVerification = ({ userId, email, onVerified, onBack }) => {
+const OtpVerification = ({
+  userId,
+  email,
+  initialCooldown = 60,
+  onVerified,
+  onBack,
+}) => {
   const [digits, setDigits] = useState(Array(OTP_LENGTH).fill(""));
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [cooldown, setCooldown] = useState(initialCooldown);
+  const [statusError, setStatusError] = useState("");
   const inputRefs = useRef([]);
 
   const otp = digits.join("");
 
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setInterval(() => {
+      setCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldown]);
+
   const handleDigitChange = (index, value) => {
+    setStatusError("");
     const cleaned = value.replace(/\D/g, "");
     if (!cleaned) {
       setDigits((prev) => {
@@ -24,7 +50,6 @@ const OtpVerification = ({ userId, email, onVerified, onBack }) => {
       return;
     }
 
-    // Handle typing or autofill of multiple digits starting at index
     const chars = cleaned.slice(0, OTP_LENGTH - index).split("");
     setDigits((prev) => {
       const next = [...prev];
@@ -50,6 +75,7 @@ const OtpVerification = ({ userId, email, onVerified, onBack }) => {
 
   const handlePaste = (e) => {
     e.preventDefault();
+    setStatusError("");
     const pasted = e.clipboardData
       .getData("text")
       .replace(/\D/g, "")
@@ -66,26 +92,67 @@ const OtpVerification = ({ userId, email, onVerified, onBack }) => {
     inputRefs.current[focusIdx]?.focus();
   };
 
+  const handleResend = async () => {
+    if (cooldown > 0 || resending) return;
+    setResending(true);
+    setStatusError("");
+
+    try {
+      const res = await fetch(`${API_URL}/resend-otp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, userId }),
+      });
+      const data = await res.json();
+
+      if (res.ok) {
+        toast.success(data.message || "A new OTP has been sent to your email.");
+        setDigits(Array(OTP_LENGTH).fill(""));
+        setCooldown(data.cooldownSeconds || 60);
+        inputRefs.current[0]?.focus();
+      } else {
+        if (res.status === 429 && data.retryAfterSeconds) {
+          setCooldown(data.retryAfterSeconds);
+        }
+        const msg = data.message || "Could not resend OTP.";
+        setStatusError(msg);
+        toast.error(msg);
+      }
+    } catch {
+      toast.error("Server error while resending OTP.");
+    } finally {
+      setResending(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     if (!otp || otp.length < OTP_LENGTH) {
       return toast.error("Please enter the 6-digit OTP");
     }
     setLoading(true);
+    setStatusError("");
 
     try {
       const res = await fetch(`${API_URL}/verify-otp-register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, otp }),
+        body: JSON.stringify({ email, userId, otp }),
       });
       const data = await res.json();
 
       if (res.ok) {
         toast.success(data.message || "OTP verified!");
-        onVerified();
+        await onVerified?.();
       } else {
-        toast.error(data.message || "Invalid OTP");
+        const msg = data.message || "Invalid OTP";
+        setStatusError(msg);
+        if (data.expired) {
+          setDigits(Array(OTP_LENGTH).fill(""));
+          inputRefs.current[0]?.focus();
+        }
+        toast.error(msg);
       }
     } catch {
       toast.error("Server error, try again later");
@@ -114,7 +181,17 @@ const OtpVerification = ({ userId, email, onVerified, onBack }) => {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} className="space-y-5">
+        {statusError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{statusError}</span>
+          </div>
+        )}
+
         {/* 6-Digit OTP Inputs */}
         <div className="space-y-2">
           <div
@@ -140,7 +217,7 @@ const OtpVerification = ({ userId, email, onVerified, onBack }) => {
             ))}
           </div>
           <p className="text-center text-xs text-gray-400">
-            Tip: You can paste your 6-digit code directly into any box
+            Code expires in 10 minutes • Paste your 6-digit code directly
           </p>
         </div>
 
@@ -162,16 +239,33 @@ const OtpVerification = ({ userId, email, onVerified, onBack }) => {
           )}
         </button>
 
-        {onBack && (
+        {/* Resend OTP + Back Controls */}
+        <div className="flex flex-col items-center gap-2 pt-1">
           <button
             type="button"
-            onClick={onBack}
-            className="w-full py-2 text-xs font-semibold text-gray-500 hover:text-purple-600 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            disabled={cooldown > 0 || resending}
+            onClick={handleResend}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-600 hover:text-fuchsia-600 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to edit email</span>
+            <RotateCw className={`w-3.5 h-3.5 ${resending ? "animate-spin" : ""}`} />
+            {resending
+              ? "Sending new OTP..."
+              : cooldown > 0
+              ? `Resend OTP in ${cooldown}s`
+              : "Didn't receive a code? Resend OTP"}
           </button>
-        )}
+
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="py-1 text-xs font-medium text-gray-500 hover:text-purple-600 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to edit email</span>
+            </button>
+          )}
+        </div>
       </form>
     </AuthLayout>
   );

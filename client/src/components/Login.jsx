@@ -12,34 +12,60 @@ const Login = ({ onSubmit, onSwitchMode }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [otpRequired, setOtpRequired] = useState(false);
   const [userId, setUserId] = useState(null);
+  const [otpEmail, setOtpEmail] = useState("");
+  const [initialCooldown, setInitialCooldown] = useState(60);
 
   const handleChange = (e) =>
     setFormData({ ...formData, [e.target.name]: e.target.value });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
+
+    const normalizedEmail = formData.email.trim().toLowerCase();
 
     try {
       const res = await fetch(`${API_URL}/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          email: normalizedEmail,
+          password: formData.password,
+        }),
       });
       const data = await res.json();
 
-      // If user not verified → OTP flow
-      if (res.status === 403 && data.message === "Please verify your email first") {
-        toast.info("Please verify your email. OTP sent!");
+      // If user not verified → trigger OTP verification flow
+      if (
+        res.status === 403 &&
+        (data.requiresVerification || data.message === "Please verify your email first")
+      ) {
+        const targetEmail = data.email || normalizedEmail;
         if (data.userId) setUserId(data.userId);
+        setOtpEmail(targetEmail);
 
-        const otpRes = await fetch(`${API_URL}/send-otp`, {
+        const otpRes = await fetch(`${API_URL}/resend-otp`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: formData.email }),
+          body: JSON.stringify({ email: targetEmail, userId: data.userId }),
         });
-        await otpRes.json();
-        setOtpRequired(true);
+        const otpData = await otpRes.json().catch(() => ({}));
+
+        if (otpRes.ok) {
+          toast.info("Please verify your email. A new OTP has been sent!");
+          setInitialCooldown(otpData.cooldownSeconds || 60);
+          setOtpRequired(true);
+        } else if (otpRes.status === 429) {
+          toast.info(
+            otpData.message ||
+              "Please verify your email using the OTP already sent to you."
+          );
+          setInitialCooldown(otpData.retryAfterSeconds || 60);
+          setOtpRequired(true);
+        } else {
+          toast.error(otpData.message || "Could not send verification OTP.");
+        }
         return;
       }
 
@@ -65,7 +91,8 @@ const Login = ({ onSubmit, onSwitchMode }) => {
     return (
       <OtpVerification
         userId={userId}
-        email={formData.email}
+        email={otpEmail || formData.email.trim().toLowerCase()}
+        initialCooldown={initialCooldown}
         onBack={() => setOtpRequired(false)}
         onVerified={async () => {
           // Auto-login after OTP verification
@@ -73,7 +100,10 @@ const Login = ({ onSubmit, onSwitchMode }) => {
             const res = await fetch(`${API_URL}/login`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(formData),
+              body: JSON.stringify({
+                email: otpEmail || formData.email.trim().toLowerCase(),
+                password: formData.password,
+              }),
             });
             const data = await res.json();
             if (res.ok && data.success && data.token) {

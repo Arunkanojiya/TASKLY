@@ -1,181 +1,393 @@
 import { User } from "../model/user.model.js";
-import validator from 'validator';
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import validator from "validator";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
 import { generateOtp, sendEmail } from "../utils/mail.js";
+
+const BCRYPT_SALT_ROUNDS = 10;
+const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
+const UNVERIFIED_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds between OTP requests
+const OTP_RATE_WINDOW_MS = 60 * 60 * 1000; // 1 hour window
+const OTP_MAX_REQUESTS_PER_WINDOW = 5;
+
+const normalizeEmail = (email) =>
+  typeof email === "string" ? email.trim().toLowerCase() : "";
+
+const checkOtpRateLimit = (user, now = Date.now()) => {
+  if (user.otpLastSentAt) {
+    const elapsed = now - new Date(user.otpLastSentAt).getTime();
+    if (elapsed < OTP_RESEND_COOLDOWN_MS) {
+      const retryAfterSeconds = Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsed) / 1000);
+      return {
+        limited: true,
+        retryAfterSeconds,
+        message: `Please wait ${retryAfterSeconds}s before requesting another OTP.`,
+      };
+    }
+  }
+
+  if (user.otpWindowStart) {
+    const windowElapsed = now - new Date(user.otpWindowStart).getTime();
+    if (
+      windowElapsed < OTP_RATE_WINDOW_MS &&
+      (user.otpRequestCount || 0) >= OTP_MAX_REQUESTS_PER_WINDOW
+    ) {
+      const retryAfterSeconds = Math.ceil((OTP_RATE_WINDOW_MS - windowElapsed) / 1000);
+      return {
+        limited: true,
+        retryAfterSeconds,
+        message: "Too many OTP requests. Please try again later.",
+      };
+    }
+  }
+
+  return { limited: false };
+};
+
+const applyOtpState = async (user, now = Date.now()) => {
+  const otp = generateOtp();
+  const otpHash = await bcrypt.hash(otp, BCRYPT_SALT_ROUNDS);
+
+  const windowStartMs = user.otpWindowStart ? new Date(user.otpWindowStart).getTime() : 0;
+  const inActiveWindow = windowStartMs && now - windowStartMs < OTP_RATE_WINDOW_MS;
+
+  user.otpHash = otpHash;
+  user.otpExpiry = new Date(now + OTP_EXPIRY_MS);
+  user.otpLastSentAt = new Date(now);
+  user.otpWindowStart = inActiveWindow ? user.otpWindowStart : new Date(now);
+  user.otpRequestCount = inActiveWindow ? (user.otpRequestCount || 0) + 1 : 1;
+
+  return otp;
+};
 
 // ---------------------------
 // SEND OTP DURING REGISTER
 // ---------------------------
 export const sendRegisterOtpController = async (req, res) => {
   try {
-    console.log("OTP Controller hit", req.body.email);
-    const { name, email, password } = req.body;
+    const trimmedName = typeof req.body.name === "string" ? req.body.name.trim() : "";
+    const normalizedEmail = normalizeEmail(req.body.email);
+    const password = typeof req.body.password === "string" ? req.body.password : "";
 
-    if (!name || !email || !password) {
-      return res.status(400).json({ message: "All fields are required" });
+    if (!trimmedName || !normalizedEmail || !password) {
+      return res.status(400).json({ success: false, message: "All fields are required" });
     }
 
-    const existingUser = await User.findOne({ email });
+    if (!validator.isEmail(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: "Please provide a valid email address" });
+    }
 
-    // If user already verified → stop
+    if (password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 6 characters long",
+      });
+    }
+
+    const existingUser = await User.findOne({ email: normalizedEmail });
+
+    // CASE A: Account exists and is already verified
     if (existingUser && existingUser.isVerified) {
-      return res.status(400).json({ message: "Email already registered" });
+      return res.status(409).json({
+        success: false,
+        message: "Account already exists. Please login.",
+      });
     }
 
-    const otp = generateOtp();
-    const otpExpiry = Date.now() + 10 * 60 * 1000; // 10 mins
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const now = Date.now();
 
-    // CASE 1 → User exists but not verified (Resend OTP)
+    // CASE B: Account exists but is not yet verified -> issue fresh OTP & resend
     if (existingUser && !existingUser.isVerified) {
-      existingUser.name = name;
-      existingUser.password = hashedPassword;
-      existingUser.otp = otp;
-      existingUser.otpExpiry = otpExpiry;
+      const rateCheck = checkOtpRateLimit(existingUser, now);
+      if (rateCheck.limited) {
+        return res.status(429).json({
+          success: false,
+          rateLimited: true,
+          retryAfterSeconds: rateCheck.retryAfterSeconds,
+          message: rateCheck.message,
+        });
+      }
+
+      existingUser.name = trimmedName;
+      existingUser.password = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
+      if (!existingUser.unverifiedExpiresAt) {
+        existingUser.unverifiedExpiresAt = new Date(now + UNVERIFIED_TTL_MS);
+      }
+
+      const otp = await applyOtpState(existingUser, now);
+
+      try {
+        await sendEmail(normalizedEmail, "Verify Your Taskly Account", otp);
+      } catch {
+        return res.status(502).json({
+          success: false,
+          message: "Failed to send verification email. Please try again.",
+        });
+      }
 
       await existingUser.save();
 
-      // Respond immediately to frontend
-      res.status(200).json({
-        message: "OTP resent successfully!",
+      return res.status(200).json({
+        success: true,
+        status: "unverified_resent",
+        message: "Your account is awaiting verification. A new OTP has been sent to your email.",
         userId: existingUser._id,
+        email: existingUser.email,
+        cooldownSeconds: Math.ceil(OTP_RESEND_COOLDOWN_MS / 1000),
       });
-
-      // Send email asynchronously
-      sendEmail(
-        email,
-        "Your Registration OTP",
-        `Your OTP is: ${otp}\nThis OTP is valid for 10 minutes.`
-      ).catch(console.error);
-
-      return; // exit function
     }
 
-    // CASE 2 → New user
+    // CASE C: Brand-new unverified user
+    const hashedPassword = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
     const newUser = new User({
-      name,
-      email,
+      name: trimmedName,
+      email: normalizedEmail,
       password: hashedPassword,
-      otp,
-      otpExpiry,
       isVerified: false,
+      unverifiedExpiresAt: new Date(now + UNVERIFIED_TTL_MS),
     });
 
-    await newUser.save();
+    const otp = await applyOtpState(newUser, now);
 
-    // Respond immediately to frontend
-    res.status(200).json({
+    try {
+      await newUser.save();
+    } catch (saveError) {
+      if (saveError.code === 11000) {
+        return res.status(409).json({
+          success: false,
+          message: "An account with this email already exists. Please try again or login.",
+        });
+      }
+      throw saveError;
+    }
+
+    try {
+      await sendEmail(normalizedEmail, "Verify Your Taskly Account", otp);
+    } catch {
+      // Remove unverified record if initial email delivery failed so user isn't stuck
+      await User.deleteOne({ _id: newUser._id }).catch(() => {});
+      return res.status(502).json({
+        success: false,
+        message: "Failed to send verification email. Please try again.",
+      });
+    }
+
+    return res.status(201).json({
+      success: true,
+      status: "otp_sent",
       message: "OTP sent successfully!",
       userId: newUser._id,
+      email: newUser.email,
+      cooldownSeconds: Math.ceil(OTP_RESEND_COOLDOWN_MS / 1000),
     });
-
-    // Send email asynchronously
-    sendEmail(
-      email,
-      "Your Registration OTP",
-      `Your OTP is: ${otp}\nThis OTP is valid for 10 minutes.`
-    ).catch(console.error);
-
   } catch (error) {
-    console.log("Send OTP Error:", error);
-    return res.status(500).json({ message: "Internal server error" });
+    console.error("Send Register OTP Error:", error.message);
+    return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };
-
 
 // ---------------------------
 // VERIFY REGISTER OTP
 // ---------------------------
 export const verifyRegisterOtpController = async (req, res) => {
   try {
-    console.log("Verify OTP Controller hit →", req.body);
-    const { userId, otp } = req.body;
+    const normalizedEmail = normalizeEmail(req.body.email);
+    const { userId } = req.body;
+    const submittedOtp = typeof req.body.otp === "string" || typeof req.body.otp === "number"
+      ? String(req.body.otp).trim()
+      : "";
 
-    if (!userId || !otp) {
-      return res.status(400).json({ message: "Missing required fields" });
+    if ((!normalizedEmail && !userId) || !submittedOtp) {
+      return res.status(400).json({ success: false, message: "Email and OTP are required" });
     }
 
-    const user = await User.findById(userId);
+    if (!/^\d{6}$/.test(submittedOtp)) {
+      return res.status(400).json({ success: false, message: "Please enter a valid 6-digit OTP" });
+    }
 
-    if (!user) return res.status(404).json({ message: "User not found" });
+    const user = normalizedEmail
+      ? await User.findOne({ email: normalizedEmail })
+      : await User.findById(userId);
 
-    if (user.isVerified)
-      return res.status(400).json({ message: "User already verified" });
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
 
-    if (user.otp !== otp)
-      return res.status(400).json({ message: "Invalid OTP" });
+    if (user.isVerified) {
+      return res.status(400).json({
+        success: false,
+        message: "Account is already verified. Please login.",
+      });
+    }
 
-    if (user.otpExpiry < Date.now())
-      return res.status(400).json({ message: "OTP expired" });
+    if (!user.otpHash || !user.otpExpiry) {
+      return res.status(400).json({
+        success: false,
+        expired: true,
+        message: "No active OTP found. Please request a new OTP.",
+      });
+    }
 
-    // SUCCESS: Verify user
-    user.isVerified = true;
-    user.otp = null;
-    user.otpExpiry = null;
+    if (new Date(user.otpExpiry).getTime() < Date.now()) {
+      return res.status(400).json({
+        success: false,
+        expired: true,
+        message: "OTP has expired. Please request a new OTP.",
+      });
+    }
 
-    await user.save();
+    const isOtpValid = await bcrypt.compare(submittedOtp, user.otpHash);
+    if (!isOtpValid) {
+      return res.status(400).json({ success: false, message: "Invalid OTP" });
+    }
+
+    await User.findByIdAndUpdate(user._id, {
+      $set: { isVerified: true },
+      $unset: {
+        otpHash: 1,
+        otpExpiry: 1,
+        otpLastSentAt: 1,
+        otpRequestCount: 1,
+        otpWindowStart: 1,
+        unverifiedExpiresAt: 1,
+      },
+    });
 
     return res.status(200).json({
+      success: true,
       message: "Account verified successfully!",
       userId: user._id,
     });
   } catch (error) {
-    console.log("Verify OTP Error:", error);
-    return res.status(500).json({ message: "Internal server error" });
+    console.error("Verify OTP Error:", error.message);
+    return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };
 
-
-// Example: login controller
-export const loginController = async (req, res) => {
+// ---------------------------
+// RESEND OTP (UNVERIFIED ONLY)
+// ---------------------------
+export const resendOtpController = async (req, res) => {
   try {
-    const { email, password } = req.body;
-    const user = await User.findOne({ email });
+    const normalizedEmail = normalizeEmail(req.body.email);
+    const { userId } = req.body;
+
+    if (!normalizedEmail && !userId) {
+      return res.status(400).json({ success: false, message: "Email is required" });
+    }
+
+    if (normalizedEmail && !validator.isEmail(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: "Please provide a valid email address" });
+    }
+
+    const user = normalizedEmail
+      ? await User.findOne({ email: normalizedEmail })
+      : await User.findById(userId);
 
     if (!user) {
-      return res.status(404).json({ success: false, message: 'User not found' });
+      return res.status(404).json({ success: false, message: "Account not found" });
+    }
+
+    if (user.isVerified) {
+      return res.status(400).json({
+        success: false,
+        message: "Account is already verified. Please login.",
+      });
+    }
+
+    const now = Date.now();
+    const rateCheck = checkOtpRateLimit(user, now);
+    if (rateCheck.limited) {
+      return res.status(429).json({
+        success: false,
+        rateLimited: true,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+        message: rateCheck.message,
+      });
+    }
+
+    const otp = await applyOtpState(user, now);
+
+    try {
+      await sendEmail(user.email, "Your New Taskly Verification OTP", otp);
+    } catch {
+      return res.status(502).json({
+        success: false,
+        message: "Failed to send verification email. Please try again.",
+      });
+    }
+
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "A new OTP has been sent to your email.",
+      cooldownSeconds: Math.ceil(OTP_RESEND_COOLDOWN_MS / 1000),
+    });
+  } catch (error) {
+    console.error("Resend OTP Error:", error.message);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+// ---------------------------
+// LOGIN
+// ---------------------------
+export const loginController = async (req, res) => {
+  try {
+    const normalizedEmail = normalizeEmail(req.body.email);
+    const password = typeof req.body.password === "string" ? req.body.password : "";
+
+    if (!normalizedEmail || !password) {
+      return res.status(400).json({ success: false, message: "Email and password are required" });
+    }
+
+    const user = await User.findOne({ email: normalizedEmail });
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
     }
 
     if (user.blocked) {
       return res.status(403).json({
         success: false,
-        message: 'Your account has been blocked by the admin.',
-      });
-    }
-
-    if (!user.isVerified) {
-      return res.status(403).json({
-        success: false,
-        message: 'Please verify your email first',
+        message: "Your account has been blocked by the admin.",
       });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
-      return res.status(400).json({ success: false, message: 'Invalid credentials' });
+      return res.status(400).json({ success: false, message: "Invalid credentials" });
+    }
+
+    if (!user.isVerified) {
+      return res.status(403).json({
+        success: false,
+        requiresVerification: true,
+        userId: user._id,
+        email: user.email,
+        message: "Please verify your email first",
+      });
     }
 
     const token = jwt.sign(
       { id: user._id, role: user.role },
       process.env.JWT_SECRET,
-      { expiresIn: '7d' }
+      { expiresIn: "7d" }
     );
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
-      message: 'Login successful',
+      message: "Login successful",
       token,
-      user: { id: user._id, name: user.name, email: user.email, role: user.role }
+      user: { id: user._id, name: user.name, email: user.email, role: user.role },
     });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ success: false, message: 'Internal server error' });
+    console.error("Login Error:", error.message);
+    return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };
-
-
-
 
 export const getCurrentUserController = async (req, res) => {
   try {
@@ -184,8 +396,7 @@ export const getCurrentUserController = async (req, res) => {
       return res.status(401).json({ success: false, message: "Unauthorized" });
     }
 
-    // Include id and role in response
-    const user = await User.findById(Id).select('_id name email role');
+    const user = await User.findById(Id).select("_id name email role");
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
@@ -196,37 +407,38 @@ export const getCurrentUserController = async (req, res) => {
         id: user._id,
         name: user.name,
         email: user.email,
-        role: user.role
-      }
+        role: user.role,
+      },
     });
   } catch (error) {
-    console.error(error.message);
+    console.error("Get Current User Error:", error.message);
     return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };
 
-
-
 export const updateProfileController = async (req, res) => {
   try {
-    const { name, email } = req.body;
+    const trimmedName = typeof req.body.name === "string" ? req.body.name.trim() : "";
+    const normalizedEmail = normalizeEmail(req.body.email);
 
-    if (!name || !email || !validator.isEmail(email)) {
+    if (!trimmedName || !normalizedEmail || !validator.isEmail(normalizedEmail)) {
       return res.status(400).json({ success: false, message: "Invalid details" });
     }
 
-    const exists = await User.findOne({ email, _id: { $ne: req.user.id } });
+    const exists = await User.findOne({ email: normalizedEmail, _id: { $ne: req.user.id } });
     if (exists) {
       return res.status(400).json({ success: false, message: "Email already in use" });
     }
-    const user = await User.findByIdAndUpdate(req.user.id, { name, email }, { new: true }).select('name email');
+    const user = await User.findByIdAndUpdate(
+      req.user.id,
+      { name: trimmedName, email: normalizedEmail },
+      { new: true }
+    ).select("name email");
     return res.status(200).json({ success: true, message: "Profile updated", user });
-
-  } catch (error) {
+  } catch {
     return res.status(500).json({ success: false, message: "Internal server error" });
   }
-}
-
+};
 
 export const updatePasswordController = async (req, res) => {
   try {
@@ -234,7 +446,7 @@ export const updatePasswordController = async (req, res) => {
     if (!oldPassword || !newPassword || newPassword.length < 8) {
       return res.status(400).json({ success: false, message: "Invalid details" });
     }
-    const user = await User.findById(req.user.id).select('+password');
+    const user = await User.findById(req.user.id).select("+password");
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
@@ -242,11 +454,10 @@ export const updatePasswordController = async (req, res) => {
     if (!isMatch) {
       return res.status(400).json({ success: false, message: "Old password is incorrect" });
     }
-    user.password = await bcrypt.hash(newPassword, 10);
+    user.password = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
     await user.save();
     return res.status(200).json({ success: true, message: "Password updated successfully" });
-
-  } catch (error) {
+  } catch {
     return res.status(500).json({ success: false, message: "Internal server error" });
   }
-}
+};

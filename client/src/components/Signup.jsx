@@ -49,6 +49,8 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [otpRequired, setOtpRequired] = useState(false);
   const [userId, setUserId] = useState(null);
+  const [otpEmail, setOtpEmail] = useState("");
+  const [initialCooldown, setInitialCooldown] = useState(60);
 
   const strength = useMemo(
     () => getPasswordStrength(formData.password),
@@ -62,20 +64,36 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
   // Handle form submission
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
+
+    const normalizedEmail = formData.email.trim().toLowerCase();
 
     try {
       const res = await fetch(`${API_URL}/send-otp-register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          name: formData.name.trim(),
+          email: normalizedEmail,
+          password: formData.password,
+        }),
       });
 
       const data = await res.json();
 
       if (res.ok) {
-        toast.success(data.message || "OTP sent successfully!");
+        if (data.status === "unverified_resent") {
+          toast.info(
+            data.message ||
+              "Your account is awaiting verification. A new OTP has been sent to your email."
+          );
+        } else {
+          toast.success(data.message || "OTP sent successfully!");
+        }
         setUserId(data.userId);
+        setOtpEmail(data.email || normalizedEmail);
+        setInitialCooldown(data.cooldownSeconds || 60);
         setOtpRequired(true);
       } else {
         toast.error(data.message || "Signup failed!");
@@ -93,7 +111,8 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
     return (
       <OtpVerification
         userId={userId}
-        email={formData.email}
+        email={otpEmail || formData.email.trim().toLowerCase()}
+        initialCooldown={initialCooldown}
         onBack={() => setOtpRequired(false)}
         onVerified={async () => {
           // Obtain a real JWT token immediately after email verification
@@ -102,7 +121,7 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                email: formData.email,
+                email: otpEmail || formData.email.trim().toLowerCase(),
                 password: formData.password,
               }),
             });
@@ -210,6 +229,7 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
                 value={formData.password}
                 onChange={handleChange}
                 className="w-full bg-transparent text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none"
+                minLength={6}
                 required
                 autoComplete="new-password"
               />
