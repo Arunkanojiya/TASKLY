@@ -3,8 +3,7 @@ import AdminSidebar from "../../components/admin/AdminSidebar";
 import axios from "../../utils/axiosSetup";
 import { useNavigate } from "react-router-dom";
 import { UserCircle, Lock, Save, Shield, LogOut, ChevronLeft } from "lucide-react";
-import { ToastContainer, toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
+import { toast } from "react-toastify";
 
 const personalFields = [
   { name: "name", type: "text", placeholder: "Name", icon: UserCircle },
@@ -17,7 +16,7 @@ const securityFields = [
   { name: "confirm", placeholder: "Confirm Password" },
 ];
 
-const AdminProfile = () => {
+const AdminProfile = ({ onLogout }) => {
   const navigate = useNavigate();
   const token = localStorage.getItem("token");
   const headers = { Authorization: `Bearer ${token}` };
@@ -26,23 +25,26 @@ const AdminProfile = () => {
   const [password, setPassword] = useState({ current: "", new: "", confirm: "" });
   const [loading, setLoading] = useState(true);
 
-  // Fetch admin
-  const fetchAdmin = async () => {
-    try {
-      const res = await axios.get("https://taskly-1i5r.onrender.com/api/admin/me", { headers });
-      if (res.data.admin) setProfile({ name: res.data.admin.name, email: res.data.admin.email });
-    } catch (err) {
-      toast.error("Failed to load profile");
-      if (err.response?.status === 401) navigate("/login");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    if (!token) navigate("/login");
+    if (!token) {
+      navigate("/login");
+      return;
+    }
+    const fetchAdmin = async () => {
+      try {
+        const res = await axios.get("https://taskly-1i5r.onrender.com/api/admin/me", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.data.admin) setProfile({ name: res.data.admin.name, email: res.data.admin.email });
+      } catch (err) {
+        toast.error("Failed to load profile");
+        if (err.response?.status === 401) navigate("/login");
+      } finally {
+        setLoading(false);
+      }
+    };
     fetchAdmin();
-  }, []);
+  }, [navigate, token]);
 
   // Save profile
   const saveProfile = async (e) => {
@@ -75,7 +77,6 @@ const AdminProfile = () => {
 
   return (
     <div className="min-h-screen flex bg-gray-50">
-      <ToastContainer position="top-center" autoClose={3000} />
       <AdminSidebar admin={{ name: profile.name }} />
 
       <div className="flex-1 p-6">
@@ -92,19 +93,22 @@ const AdminProfile = () => {
               <UserCircle className="w-5 h-5 text-purple-500" /> Personal Information
             </h2>
             <form className="space-y-4" onSubmit={saveProfile}>
-              {personalFields.map(({ name, type, placeholder, icon: Icon }) => (
-                <div key={name} className="flex items-center gap-2 border border-gray-300 rounded-md p-2">
-                  <Icon className="text-purple-500 w-5 h-5" />
-                  <input
-                    type={type}
-                    placeholder={placeholder}
-                    value={profile[name]}
-                    onChange={(e) => setProfile({ ...profile, [name]: e.target.value })}
-                    className="w-full focus:outline-none text-sm"
-                    required
-                  />
-                </div>
-              ))}
+              {personalFields.map((field) => {
+                const Icon = field.icon;
+                return (
+                  <div key={field.name} className="flex items-center gap-2 border border-gray-300 rounded-md p-2">
+                    <Icon className="text-purple-500 w-5 h-5" />
+                    <input
+                      type={field.type}
+                      placeholder={field.placeholder}
+                      value={profile[field.name]}
+                      onChange={(e) => setProfile({ ...profile, [field.name]: e.target.value })}
+                      className="w-full focus:outline-none text-sm"
+                      required
+                    />
+                  </div>
+                );
+              })}
               <button type="submit" className="w-full bg-purple-100 text-purple-600 py-2 rounded-md hover:bg-purple-200 flex items-center justify-center">
                 <Save className="w-4 h-4 mr-2" /> Save Changes
               </button>
@@ -130,16 +134,27 @@ const AdminProfile = () => {
                   />
                 </div>
               ))}
-              <button type="submit" className="w-full bg-purple-100 text-purple-600 py-2 rounded-md hover:bg-purple-200 flex items-center justify-center">
+              <button type="submit" className="w-full bg-purple-100 text-purple-600 py-2 rounded-md hover:bg-purple-200 flex items-center justify-center cursor-pointer">
                 <Shield className="w-4 h-4 mr-2" /> Change Password
               </button>
-
-              <div className="mt-6 border-t pt-4">
-                <button className="w-full bg-red-100 text-red-600 py-2 rounded-md hover:bg-red-200 flex items-center justify-center" onClick={() => { localStorage.clear(); navigate("/login"); }}>
-                  <LogOut className="w-4 h-4 mr-2" /> Logout
-                </button>
-              </div>
             </form>
+
+            <div className="mt-6 border-t pt-4">
+              <button
+                type="button"
+                className="w-full bg-red-100 text-red-600 py-2 rounded-md hover:bg-red-200 flex items-center justify-center cursor-pointer"
+                onClick={() => {
+                  if (onLogout) {
+                    onLogout();
+                  } else {
+                    localStorage.clear();
+                    navigate("/login");
+                  }
+                }}
+              >
+                <LogOut className="w-4 h-4 mr-2" /> Logout
+              </button>
+            </div>
           </section>
         </div>
       </div>

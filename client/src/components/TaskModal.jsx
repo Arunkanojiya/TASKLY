@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Save, PlusCircle, X } from "lucide-react";
+import { toast } from "react-toastify";
 
 const TaskModal = ({ isOpen, onClose, taskToEdit, onSave }) => {
   const [title, setTitle] = useState("");
@@ -10,12 +11,17 @@ const TaskModal = ({ isOpen, onClose, taskToEdit, onSave }) => {
   const [loading, setLoading] = useState(false);
   const titleRef = useRef(null);
 
-  // Autofocus input when modal opens
+  // Autofocus input & support Escape to close when modal opens
   useEffect(() => {
-    if (isOpen && titleRef.current) {
-      titleRef.current.focus();
-    }
-  }, [isOpen]);
+    if (!isOpen) return;
+    titleRef.current?.focus();
+
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") onClose?.();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
 
   // Populate fields if editing
   useEffect(() => {
@@ -38,7 +44,7 @@ const TaskModal = ({ isOpen, onClose, taskToEdit, onSave }) => {
     e.preventDefault();
 
     if (!title.trim()) {
-      alert("Please enter a task title!");
+      toast.error("Please enter a task title!");
       return;
     }
 
@@ -46,14 +52,13 @@ const TaskModal = ({ isOpen, onClose, taskToEdit, onSave }) => {
     try {
       const payload = {
         _id: taskToEdit?._id,
-        title,
+        title: title.trim(),
         description,
         priority,
         dueDate,
         completed: status === "Completed",
       };
       await onSave(payload);
-      onClose();
     } catch (err) {
       console.error("Error saving task:", err);
     } finally {
@@ -64,7 +69,12 @@ const TaskModal = ({ isOpen, onClose, taskToEdit, onSave }) => {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-sm p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-sm p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+    >
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 transform animate-fadeInScale">
         {/* Header */}
         <div className="flex justify-between items-center mb-5">
@@ -82,8 +92,10 @@ const TaskModal = ({ isOpen, onClose, taskToEdit, onSave }) => {
             )}
           </h2>
           <button
+            type="button"
             onClick={onClose}
-            className="text-gray-400 hover:text-purple-500 transition-colors"
+            aria-label="Close modal"
+            className="text-gray-400 hover:text-purple-500 transition-colors cursor-pointer"
           >
             <X className="w-6 h-6" />
           </button>

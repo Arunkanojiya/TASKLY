@@ -2,7 +2,7 @@ import React from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Home, Clock, CheckCircle2, LayoutDashboard } from "lucide-react";
 
-const Sidebar = ({ user, tasks, className }) => {
+const Sidebar = ({ user, tasks, className, onNavigate }) => {
   const location = useLocation();
 
   const menu = [
@@ -34,7 +34,8 @@ const Sidebar = ({ user, tasks, className }) => {
             <Link
               key={item.path}
               to={item.path}
-              className={`flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 ${
+              onClick={onNavigate}
+              className={`group flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-300 ${
                 active
                   ? "bg-gradient-to-r from-fuchsia-500 to-purple-600 text-white shadow-md scale-[1.02]"
                   : "text-gray-700 hover:bg-gradient-to-r hover:from-purple-100 hover:to-fuchsia-100 hover:text-purple-700"

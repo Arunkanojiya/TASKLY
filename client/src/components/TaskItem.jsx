@@ -1,63 +1,119 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Calendar, CheckCircle2, Clock, MoreVertical } from "lucide-react";
 import { format, isToday } from "date-fns";
 import axios from "axios";
+import { toast } from "react-toastify";
+import { isTaskCompleted } from "../utils/taskUtils";
 
-// const API_BASE = "https://taskly-7s40.onrender.com/api/tasks";
-const API_URL = 'https://taskly-1i5r.onrender.com/api/tasks';
-
-
+const API_URL = "https://taskly-1i5r.onrender.com/api/tasks";
 
 const getPriorityBadgeColor = (priority) => {
   switch (priority?.toLowerCase()) {
-    case "low": return "bg-green-100 text-green-700";
-    case "medium": return "bg-yellow-100 text-yellow-700";
-    case "high": return "bg-red-100 text-red-700";
-    default: return "bg-gray-100 text-gray-700";
+    case "low":
+      return "bg-green-100 text-green-700";
+    case "medium":
+      return "bg-yellow-100 text-yellow-700";
+    case "high":
+      return "bg-red-100 text-red-700";
+    default:
+      return "bg-gray-100 text-gray-700";
   }
 };
 
 const TaskItem = ({ task, onRefresh, onEdit }) => {
   const [showMenu, setShowMenu] = useState(false);
-  const [isCompleted, setIsCompleted] = useState(task.completed || false);
+  const [deleting, setDeleting] = useState(false);
+  const [isCompleted, setIsCompleted] = useState(() => isTaskCompleted(task.completed));
+  const menuRef = useRef(null);
 
   useEffect(() => {
-    setIsCompleted(task.completed || false);
+    setIsCompleted(isTaskCompleted(task.completed));
   }, [task.completed]);
 
+  useEffect(() => {
+    if (!showMenu) return;
+    const handleClickOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setShowMenu(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") setShowMenu(false);
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [showMenu]);
+
   const getAuthHeaders = () => ({
-    Authorization: `Bearer ${localStorage.getItem("token")}`
+    Authorization: `Bearer ${localStorage.getItem("token")}`,
   });
 
   const handleToggleComplete = async () => {
-    const newStatus = !isCompleted;
+    const previousStatus = isCompleted;
+    const newStatus = !previousStatus;
     setIsCompleted(newStatus);
     try {
-      await axios.put(`${API_URL}/${task._id}/gp`, {
-        completed: newStatus
-      }, { headers: getAuthHeaders() });
+      await axios.put(
+        `${API_URL}/${task._id}/gp`,
+        { completed: newStatus },
+        { headers: getAuthHeaders() }
+      );
       onRefresh?.();
     } catch (err) {
-      console.error(err);
+      // Roll back optimistic state if the server update fails
+      setIsCompleted(previousStatus);
+      toast.error(err.response?.data?.message || "Could not update task status");
+    }
+  };
+
+  const handleDelete = async () => {
+    setDeleting(true);
+    try {
+      await axios.delete(`${API_URL}/${task._id}/gp`, {
+        headers: getAuthHeaders(),
+      });
+      setShowMenu(false);
+      toast.success("Task deleted");
+      onRefresh?.();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to delete task");
+    } finally {
+      setDeleting(false);
     }
   };
 
   return (
     <div className="bg-white p-4 rounded-xl shadow-md flex justify-between items-start gap-4 hover:shadow-lg transition">
-      <div className="flex gap-3 flex-1 items-start">
+      <div className="flex gap-3 flex-1 items-start min-w-0">
         <button
+          type="button"
           onClick={handleToggleComplete}
-          className={`p-1 ${isCompleted ? "text-green-500" : "text-gray-300"}`}
+          aria-label={isCompleted ? "Mark as in progress" : "Mark as completed"}
+          className={`p-1 cursor-pointer transition-transform active:scale-90 ${
+            isCompleted ? "text-green-500" : "text-gray-300 hover:text-purple-400"
+          }`}
         >
-          <CheckCircle2 size={20} className={`${isCompleted ? "fill-green-500" : ""}`} />
+          <CheckCircle2 size={20} className={`${isCompleted ? "fill-green-500 text-white" : ""}`} />
         </button>
 
         <div className="flex-1 min-w-0">
-          <div className="flex justify-between items-center">
-            <h3 className={`font-semibold text-lg ${isCompleted ? "text-gray-400 line-through" : "text-gray-800"}`}>
+          <div className="flex justify-between items-center gap-2">
+            <h3
+              className={`font-semibold text-lg truncate ${
+                isCompleted ? "text-gray-400 line-through" : "text-gray-800"
+              }`}
+            >
               {task.title}
             </h3>
-            <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getPriorityBadgeColor(task.priority)}`}>
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-medium shrink-0 ${getPriorityBadgeColor(
+                task.priority
+              )}`}
+            >
               {task.priority}
             </span>
           </div>
@@ -66,38 +122,46 @@ const TaskItem = ({ task, onRefresh, onEdit }) => {
 
           {/* Status Badge */}
           <div className="flex items-center gap-2 mt-2">
-            <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${isCompleted ? "bg-green-100 text-green-700" : "bg-yellow-100 text-yellow-700"}`}>
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                isCompleted ? "bg-green-100 text-green-700" : "bg-yellow-100 text-yellow-700"
+              }`}
+            >
               {isCompleted ? "Completed" : "In Progress"}
             </span>
           </div>
         </div>
       </div>
 
-      <div className="flex flex-col gap-2 items-end">
-        <div className="relative">
-          <button onClick={() => setShowMenu(!showMenu)} className="p-1 rounded hover:bg-purple-50 transition">
+      <div className="flex flex-col gap-2 items-end shrink-0">
+        <div ref={menuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setShowMenu((prev) => !prev)}
+            aria-label="Task actions"
+            className="p-1 rounded hover:bg-purple-50 transition cursor-pointer"
+          >
             <MoreVertical size={18} />
           </button>
           {showMenu && (
             <div className="absolute right-0 mt-1 w-36 bg-white rounded-xl shadow-lg border border-purple-100 z-50 overflow-hidden">
               <button
-                onClick={() => { onEdit?.(task); setShowMenu(false); }}
-                className="w-full text-left px-3 py-2 hover:bg-purple-50 text-sm"
+                type="button"
+                onClick={() => {
+                  onEdit?.(task);
+                  setShowMenu(false);
+                }}
+                className="w-full text-left px-3 py-2 hover:bg-purple-50 text-sm cursor-pointer"
               >
                 Edit
               </button>
               <button
-                onClick={async () => {
-                  try {
-                    await axios.delete(`${API_BASE}/${task._id}/gp`, { headers: getAuthHeaders() });
-                    onRefresh?.();
-                  } catch (err) {
-                    console.error(err);
-                  }
-                }}
-                className="w-full text-left px-3 py-2 hover:bg-red-50 text-sm text-red-600"
+                type="button"
+                disabled={deleting}
+                onClick={handleDelete}
+                className="w-full text-left px-3 py-2 hover:bg-red-50 text-sm text-red-600 disabled:opacity-50 cursor-pointer"
               >
-                Delete
+                {deleting ? "Deleting..." : "Delete"}
               </button>
             </div>
           )}

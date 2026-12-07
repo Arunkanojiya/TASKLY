@@ -1,7 +1,7 @@
 // src/components/Profile.jsx
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { toast, ToastContainer } from 'react-toastify';
+import { toast } from 'react-toastify';
 import { BACK_BUTTON, DANGER_BTN, FULL_BUTTON, INPUT_WRAPPER, personalFields, SECTION_WRAPPER, securityFields } from '../assets/dummay';
 import { ChevronLeft, Lock, LogOut, Save, Shield, UserCircle } from 'lucide-react';
 import axios from 'axios';
@@ -9,11 +9,11 @@ import axios from 'axios';
 const API_URL = 'https://taskly-1i5r.onrender.com';
 
 
-const Profile = ({ setCurrentUser, onLogout }) => {
-  const [profile, setProfile] = useState({ name: '', email: '' });
+const Profile = ({ user, setCurrentUser, onLogout }) => {
+  const [profile, setProfile] = useState({ name: user?.name || '', email: user?.email || '' });
   const [password, setPassword] = useState({ current: '', new: '', confirm: '' });
   const navigate = useNavigate();
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(Boolean(user?.email));
 
   useEffect(() => {
     let cancelled = false;
@@ -28,21 +28,19 @@ const Profile = ({ setCurrentUser, onLogout }) => {
         if (!cancelled) {
           if (data.success) {
             setProfile({ name: data.user.name, email: data.user.email });
-          } else {
-            // show only if there's a real message
-            if (data.message) toast.error(data.message);
+          } else if (data.message) {
+            toast.error(data.message);
           }
         }
-      } catch (err) {
-        // only show error if it's an actual network/error case
-        toast.error('Unable to load profile');
+      } catch {
+        if (!user?.email) toast.error('Unable to load profile');
       } finally {
         if (!cancelled) setLoaded(true);
       }
     };
     fetchProfile();
     return () => { cancelled = true; };
-  }, []);
+  }, [user?.email]);
 
   const saveProfile = async (e) => {
     e.preventDefault();
@@ -54,12 +52,16 @@ const Profile = ({ setCurrentUser, onLogout }) => {
         { headers: { Authorization: `Bearer ${token}` } }
       );
       if (data.success) {
-        // update parent user safely
-        setCurrentUser(prev => ({
-          ...prev,
-          name: profile.name,
-          avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.name)}&background=random`,
-        }));
+        setCurrentUser(prev => {
+          const updated = {
+            ...prev,
+            name: profile.name,
+            email: profile.email,
+            avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.name)}&background=random`,
+          };
+          localStorage.setItem('user', JSON.stringify(updated));
+          return updated;
+        });
         toast.success('Profile Updated');
       } else {
         toast.error(data.message || 'Failed to update');
@@ -94,9 +96,8 @@ const Profile = ({ setCurrentUser, onLogout }) => {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <ToastContainer position="top-center" autoClose={3000} />
       <div className="max-w-4xl mx-auto p-6">
-        <button onClick={() => navigate(-1)} className={`${BACK_BUTTON} flex items-center gap-1`}>
+        <button type="button" onClick={() => navigate(-1)} className={`${BACK_BUTTON} flex items-center gap-1 cursor-pointer`}>
           <ChevronLeft className="w-5 h-5" />
           Back to Dashboard
         </button>
@@ -120,19 +121,22 @@ const Profile = ({ setCurrentUser, onLogout }) => {
             <h2 className="text-xl font-semibold text-gray-800">Personal Information</h2>
           </div>
           <form onSubmit={saveProfile} className="space-y-4">
-            {personalFields.map(({ name, type, placeholder, icon: Icon }) => (
-              <div key={name} className={INPUT_WRAPPER}>
-                <Icon className="text-purple-500 w-5 h-5 mr-2" />
-                <input
-                  type={type}
-                  placeholder={placeholder}
-                  value={profile[name]}
-                  onChange={(e) => setProfile({ ...profile, [name]: e.target.value })}
-                  className="w-full focus:outline-none text-sm"
-                  required
-                />
-              </div>
-            ))}
+            {personalFields.map((field) => {
+              const Icon = field.icon;
+              return (
+                <div key={field.name} className={INPUT_WRAPPER}>
+                  <Icon className="text-purple-500 w-5 h-5 mr-2" />
+                  <input
+                    type={field.type}
+                    placeholder={field.placeholder}
+                    value={profile[field.name]}
+                    onChange={(e) => setProfile({ ...profile, [field.name]: e.target.value })}
+                    className="w-full focus:outline-none text-sm"
+                    required
+                  />
+                </div>
+              );
+            })}
             <button className={`${FULL_BUTTON} flex items-center gap-2`}>
               <Save className="w-4 h-4" />
               Save Changes
@@ -159,21 +163,21 @@ const Profile = ({ setCurrentUser, onLogout }) => {
                 />
               </div>
             ))}
-            <button className={`${FULL_BUTTON} flex items-center gap-2`}>
+            <button type="submit" className={`${FULL_BUTTON} flex items-center gap-2 cursor-pointer`}>
               <Shield className="w-4 h-4" />
               Change Password
             </button>
-
-            <div className="mt-8 pt-6 border-t border-purple-100">
-              <h3 className="flex items-center gap-2 text-red-600 font-semibold mb-3">
-                <LogOut className="w-4 h-4" />
-                Danger Zone
-              </h3>
-              <button className={DANGER_BTN} onClick={onLogout}>
-                Logout
-              </button>
-            </div>
           </form>
+
+          <div className="mt-8 pt-6 border-t border-purple-100">
+            <h3 className="flex items-center gap-2 text-red-600 font-semibold mb-3">
+              <LogOut className="w-4 h-4" />
+              Danger Zone
+            </h3>
+            <button type="button" className={`${DANGER_BTN} cursor-pointer`} onClick={onLogout}>
+              Logout
+            </button>
+          </div>
         </section>
       </div>
     </div>

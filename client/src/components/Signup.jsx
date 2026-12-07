@@ -1,15 +1,59 @@
-import React, { useState } from "react";
-import { toast, ToastContainer } from "react-toastify";
+import React, { useMemo, useState } from "react";
+import { toast } from "react-toastify";
+import {
+  User,
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  Loader2,
+  Check,
+} from "lucide-react";
 import OtpVerification from "./OtpVerification";
+import AuthLayout from "./AuthLayout";
 
-const API_URL = 'https://taskly-1i5r.onrender.com/api/users';
+const API_URL = "https://taskly-1i5r.onrender.com/api/users";
 
+const getPasswordStrength = (password) => {
+  const checks = {
+    length: password.length >= 8,
+    case: /[a-z]/.test(password) && /[A-Z]/.test(password),
+    specialOrDigit: /[\d\W]/.test(password),
+  };
+
+  let score = 0;
+  if (password.length > 0) score += 1;
+  if (checks.length) score += 1;
+  if (checks.case) score += 1;
+  if (checks.specialOrDigit) score += 1;
+
+  const meta = [
+    { label: "", color: "bg-gray-200", text: "text-gray-400" },
+    { label: "Weak", color: "bg-rose-500", text: "text-rose-600" },
+    { label: "Fair", color: "bg-amber-500", text: "text-amber-600" },
+    { label: "Good", color: "bg-purple-500", text: "text-purple-600" },
+    { label: "Strong", color: "bg-emerald-500", text: "text-emerald-600" },
+  ][score];
+
+  return { score, checks, ...meta };
+};
 
 const Signup = ({ onSubmit, onSwitchMode }) => {
-  const [formData, setFormData] = useState({ name: "", email: "", password: "" });
+  const [formData, setFormData] = useState({
+    name: "",
+    email: "",
+    password: "",
+  });
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [otpRequired, setOtpRequired] = useState(false);
   const [userId, setUserId] = useState(null);
+
+  const strength = useMemo(
+    () => getPasswordStrength(formData.password),
+    [formData.password],
+  );
 
   // Handle input changes
   const handleChange = (e) =>
@@ -50,78 +94,215 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
       <OtpVerification
         userId={userId}
         email={formData.email}
-        onVerified={() =>
-          onSubmit({ user: { email: formData.email }, token: "dummy" })
-        }
+        onBack={() => setOtpRequired(false)}
+        onVerified={async () => {
+          // Obtain a real JWT token immediately after email verification
+          try {
+            const res = await fetch(`${API_URL}/login`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                email: formData.email,
+                password: formData.password,
+              }),
+            });
+            const data = await res.json();
+            if (res.ok && data.success && data.token) {
+              toast.success("Account verified and signed in!");
+              onSubmit({ user: data.user, token: data.token });
+            } else {
+              toast.info("Account verified! Please sign in.");
+              onSwitchMode?.();
+            }
+          } catch {
+            toast.info("Account verified! Please sign in.");
+            onSwitchMode?.();
+          }
+        }}
       />
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-purple-50 to-white px-4 py-12">
-      <ToastContainer position="top-center" autoClose={3000} hideProgressBar />
-      <form
-        onSubmit={handleSubmit}
-        className="bg-white w-full max-w-md rounded-2xl shadow-xl p-8 space-y-6"
-      >
-        <h2 className="text-2xl font-bold text-gray-800 text-center">
-          Create Account
+    <AuthLayout mode="signup" onSwitchMode={onSwitchMode}>
+      <div className="space-y-1.5 text-center sm:text-left">
+        <h2 className="text-2xl font-bold text-gray-900 tracking-tight">
+          Create your account
         </h2>
+        <p className="text-sm text-gray-500">
+          Set up your personal workspace in less than a minute.
+        </p>
+      </div>
 
+      <form onSubmit={handleSubmit} className="space-y-5">
         <div className="space-y-4">
-          <input
-            type="text"
-            name="name"
-            placeholder="Full Name"
-            value={formData.name}
-            onChange={handleChange}
-            className="w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
-            required
-            autoComplete="name"
-          />
+          {/* Full Name Field */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="signup-name"
+              className="block text-xs font-semibold uppercase tracking-wider text-gray-600"
+            >
+              Full Name
+            </label>
+            <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-purple-100 bg-purple-50/30 hover:bg-white hover:border-purple-200 focus-within:bg-white focus-within:border-purple-500 focus-within:ring-4 focus-within:ring-purple-500/10 transition-all duration-200">
+              <User className="w-4 h-4 text-purple-500 shrink-0" />
+              <input
+                id="signup-name"
+                type="text"
+                name="name"
+                placeholder="Alex Morgan"
+                value={formData.name}
+                onChange={handleChange}
+                className="w-full bg-transparent text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none"
+                required
+                autoComplete="name"
+              />
+            </div>
+          </div>
 
-          <input
-            type="email"
-            name="email"
-            placeholder="Email Address"
-            value={formData.email}
-            onChange={handleChange}
-            className="w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
-            required
-            autoComplete="email"
-          />
+          {/* Email Field */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="signup-email"
+              className="block text-xs font-semibold uppercase tracking-wider text-gray-600"
+            >
+              Email Address
+            </label>
+            <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-purple-100 bg-purple-50/30 hover:bg-white hover:border-purple-200 focus-within:bg-white focus-within:border-purple-500 focus-within:ring-4 focus-within:ring-purple-500/10 transition-all duration-200">
+              <Mail className="w-4 h-4 text-purple-500 shrink-0" />
+              <input
+                id="signup-email"
+                type="email"
+                name="email"
+                placeholder="alex@example.com"
+                value={formData.email}
+                onChange={handleChange}
+                className="w-full bg-transparent text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none"
+                required
+                autoComplete="email"
+              />
+            </div>
+          </div>
 
-          <input
-            type="password"
-            name="password"
-            placeholder="Create Password"
-            value={formData.password}
-            onChange={handleChange}
-            className="w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
-            required
-            autoComplete="new-password"
-          />
+          {/* Password Field + Live Strength Indicator */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="signup-password"
+                className="block text-xs font-semibold uppercase tracking-wider text-gray-600"
+              >
+                Password
+              </label>
+              {strength.label && (
+                <span className={`text-xs font-semibold ${strength.text}`}>
+                  {strength.label}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-purple-100 bg-purple-50/30 hover:bg-white hover:border-purple-200 focus-within:bg-white focus-within:border-purple-500 focus-within:ring-4 focus-within:ring-purple-500/10 transition-all duration-200">
+              <Lock className="w-4 h-4 text-purple-500 shrink-0" />
+              <input
+                id="signup-password"
+                type={showPassword ? "text" : "password"}
+                name="password"
+                placeholder="Create a strong password"
+                value={formData.password}
+                onChange={handleChange}
+                className="w-full bg-transparent text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none"
+                required
+                autoComplete="new-password"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="p-1 text-gray-400 hover:text-purple-600 transition-colors cursor-pointer"
+              >
+                {showPassword ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+
+            {/* Strength Meter Bars & Helper Chips */}
+            {formData.password.length > 0 && (
+              <div className="space-y-2 pt-0.5">
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[1, 2, 3, 4].map((step) => (
+                    <div
+                      key={step}
+                      className={`h-1.5 rounded-full transition-all duration-300 ${
+                        step <= strength.score ? strength.color : "bg-gray-200"
+                      }`}
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { ok: strength.checks.length, text: "8+ characters" },
+                    { ok: strength.checks.case, text: "Upper & lowercase" },
+                    {
+                      ok: strength.checks.specialOrDigit,
+                      text: "Number or symbol",
+                    },
+                  ].map((item) => (
+                    <span
+                      key={item.text}
+                      className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border transition-colors ${
+                        item.ok
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-gray-50 text-gray-500 border-gray-200"
+                      }`}
+                    >
+                      <Check
+                        className={`w-3 h-3 ${
+                          item.ok ? "text-emerald-600" : "text-gray-300"
+                        }`}
+                      />
+                      {item.text}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
+        {/* Submit Button */}
         <button
           type="submit"
-          className="w-full py-3 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition"
           disabled={loading}
+          className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-fuchsia-600 via-purple-600 to-indigo-600 text-white text-sm font-semibold shadow-lg shadow-purple-500/25 hover:shadow-xl hover:shadow-purple-500/35 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] disabled:opacity-60 disabled:pointer-events-none transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer group"
         >
-          {loading ? "Signing up..." : "Sign Up"}
+          {loading ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Sending verification code...</span>
+            </>
+          ) : (
+            <>
+              <span>Create Free Account</span>
+              <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+            </>
+          )}
         </button>
 
-        <p className="text-center text-sm text-gray-600">
+        {/* Switch Mode Footer */}
+        <p className="text-center text-sm text-gray-600 pt-1">
           Already have an account?{" "}
-          <span
-            className="text-purple-600 font-medium cursor-pointer hover:underline"
+          <button
+            type="button"
             onClick={onSwitchMode}
+            className="text-purple-600 font-semibold hover:text-fuchsia-600 hover:underline transition-colors cursor-pointer"
           >
-            Login
-          </span>
+            Sign in instead
+          </button>
         </p>
       </form>
-    </div>
+    </AuthLayout>
   );
 };
 

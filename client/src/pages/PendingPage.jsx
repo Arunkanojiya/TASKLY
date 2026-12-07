@@ -1,6 +1,7 @@
 import React from "react";
 import { useOutletContext } from "react-router-dom";
 import TaskItem from "../components/TaskItem";
+import { isTaskCompleted } from "../utils/taskUtils";
 
 const PendingPage = ({ onLogout }) => {
   const {
@@ -10,13 +11,7 @@ const PendingPage = ({ onLogout }) => {
     setShowModal,       // from Layout.jsx
   } = useOutletContext();
 
-  const pendingTasks = tasks.filter((t) => {
-    if (typeof t.completed === "boolean") return !t.completed;
-    if (typeof t.completed === "string")
-      return !["completed", "true", "yes"].includes(t.completed.toLowerCase());
-    if (typeof t.completed === "number") return t.completed !== 1;
-    return true;
-  });
+  const pendingTasks = tasks.filter((t) => !isTaskCompleted(t.completed));
 
   return (
     <div className="space-y-4">

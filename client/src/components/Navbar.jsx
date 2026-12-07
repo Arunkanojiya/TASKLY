@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ChevronDown, LogOut, Settings, Zap } from "lucide-react";
+import { ChevronDown, LogOut, Menu, Settings, Zap } from "lucide-react";
 
-const Navbar = ({ user = {}, onLogout }) => {
+const Navbar = ({ user = {}, onLogout, onToggleSidebar }) => {
   const menuref = useRef(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const navigate = useNavigate();
@@ -26,23 +26,34 @@ const Navbar = ({ user = {}, onLogout }) => {
   return (
     <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-md shadow-sm border-b border-gray-200 font-sans">
       <div className="flex items-center justify-between px-4 py-3 md:px-6 max-w-7xl mx-auto">
-        {/* LOGO + BRAND */}
-        <div
-          className="flex items-center gap-3 cursor-pointer group"
-          onClick={() => navigate("/")}
-        >
-          <div className="relative w-10 h-10 flex items-center justify-center rounded-xl bg-gradient-to-br from-fuchsia-500 via-purple-500 to-indigo-500 shadow-lg group-hover:shadow-purple-300/50 transform group-hover:scale-105 transition-all duration-300">
-            <Zap className="w-6 h-6 text-white" />
-            <div className="absolute -bottom-1 -right-1 w-3 h-3 bg-white rounded-full shadow-md animate-ping" />
-          </div>
+        {/* LOGO + BRAND + MOBILE MENU */}
+        <div className="flex items-center gap-2 sm:gap-3">
+          {onToggleSidebar && (
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              aria-label="Toggle navigation menu"
+              className="md:hidden p-2 rounded-lg text-gray-600 hover:text-purple-600 hover:bg-purple-50 transition-colors cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+          <div
+            className="flex items-center gap-3 cursor-pointer group"
+            onClick={() => navigate("/")}
+          >
+            <div className="relative w-10 h-10 flex items-center justify-center rounded-xl bg-gradient-to-br from-fuchsia-500 via-purple-500 to-indigo-500 shadow-lg group-hover:shadow-purple-300/50 transform group-hover:scale-105 transition-all duration-300">
+              <Zap className="w-6 h-6 text-white" />
+            </div>
 
-          <div className="flex flex-col">
-            <span className="text-2xl font-extrabold bg-gradient-to-r from-fuchsia-500 to-purple-500 bg-clip-text text-transparent tracking-wide leading-tight">
-              Taskly
-            </span>
-            <span className="text-xs text-gray-500 font-medium tracking-wide">
-              Do more, stress less
-            </span>
+            <div className="flex flex-col">
+              <span className="text-2xl font-extrabold bg-gradient-to-r from-fuchsia-500 to-purple-500 bg-clip-text text-transparent tracking-wide leading-tight">
+                Taskly
+              </span>
+              <span className="text-xs text-gray-500 font-medium tracking-wide">
+                Do more, stress less
+              </span>
+            </div>
           </div>
         </div>
 

@@ -8,36 +8,27 @@ const AdminDashboard = ({ admin }) => {
   const [users, setUsers] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
-
   const token = admin?.token || localStorage.getItem('token');
-  const headers = { Authorization: `Bearer ${token}` };
-
-  const fetchUsers = async () => {
-    try {
-      const res = await axios.get('https://taskly-1i5r.onrender.com/api/admin/users', { headers });
-      setUsers(res.data.users || []);
-    } catch (err) {
-      console.error('Fetch Users Error:', err.response?.data || err.message);
-    }
-  };
-
-  const fetchTasks = async () => {
-    try {
-      const res = await axios.get('https://taskly-1i5r.onrender.com/api/admin/tasks', { headers });
-      setTasks(res.data.tasks || []);
-    } catch (err) {
-      console.error('Fetch Tasks Error:', err.response?.data || err.message);
-    }
-  };
 
   useEffect(() => {
+    const authHeaders = { Authorization: `Bearer ${token}` };
     const loadData = async () => {
       setLoading(true);
-      await Promise.all([fetchUsers(), fetchTasks()]);
-      setLoading(false);
+      try {
+        const [usersRes, tasksRes] = await Promise.all([
+          axios.get('https://taskly-1i5r.onrender.com/api/admin/users', { headers: authHeaders }),
+          axios.get('https://taskly-1i5r.onrender.com/api/admin/tasks', { headers: authHeaders }),
+        ]);
+        setUsers(usersRes.data.users || []);
+        setTasks(tasksRes.data.tasks || []);
+      } catch (err) {
+        console.error('Admin Dashboard Load Error:', err.response?.data || err.message);
+      } finally {
+        setLoading(false);
+      }
     };
     loadData();
-  }, []);
+  }, [token]);
 
   const stats = useMemo(() => {
     const today = new Date();
@@ -59,18 +50,30 @@ const AdminDashboard = ({ admin }) => {
     return <p className="text-center text-gray-500 mt-20">Loading Dashboard...</p>;
   }
 
+  const COLOR_CLASSES = {
+    purple: "bg-purple-100 text-purple-500",
+    rose: "bg-rose-100 text-rose-500",
+    blue: "bg-blue-100 text-blue-500",
+    green: "bg-green-100 text-green-500",
+    orange: "bg-orange-100 text-orange-500",
+    indigo: "bg-indigo-100 text-indigo-500",
+  };
+
   // Reusable light card
-  const StatCard = ({ icon: Icon, title, value, color }) => (
-    <div className="flex items-center gap-4 p-5 bg-white border border-gray-200 rounded-xl shadow-sm hover:shadow-md transition-shadow">
-      <div className={`p-3 rounded-lg bg-${color}-100 text-${color}-500`}>
-        <Icon className="w-6 h-6" />
+  const StatCard = (props) => {
+    const Icon = props.icon;
+    return (
+      <div className="flex items-center gap-4 p-5 bg-white border border-gray-200 rounded-xl shadow-sm hover:shadow-md transition-shadow">
+        <div className={`p-3 rounded-lg ${COLOR_CLASSES[props.color] || COLOR_CLASSES.purple}`}>
+          <Icon className="w-6 h-6" />
+        </div>
+        <div>
+          <p className="text-2xl font-semibold text-gray-700">{props.value}</p>
+          <p className="text-sm text-gray-500">{props.title}</p>
+        </div>
       </div>
-      <div>
-        <p className="text-2xl font-semibold text-gray-700">{value}</p>
-        <p className="text-sm text-gray-500">{title}</p>
-      </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="flex min-h-screen bg-gray-50">
