@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import OtpVerification from "./OtpVerification";
 import AuthLayout from "./AuthLayout";
+import { validateEmail } from "../utils/emailValidation";
 
 const API_URL = "https://taskly-1i5r.onrender.com/api/users";
 
@@ -45,6 +46,7 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
     email: "",
     password: "",
   });
+  const [emailError, setEmailError] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [otpRequired, setOtpRequired] = useState(false);
@@ -58,16 +60,47 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
   );
 
   // Handle input changes
-  const handleChange = (e) =>
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    if (name === "email" && emailError) {
+      const check = validateEmail(value);
+      setEmailError(check.isValid ? "" : check.error);
+    }
+  };
+
+  const handleEmailBlur = () => {
+    if (!formData.email.trim()) return;
+    const check = validateEmail(formData.email);
+    setEmailError(check.isValid ? "" : check.error);
+  };
 
   // Handle form submission
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (loading) return;
+
+    if (!formData.name.trim()) {
+      toast.error("Full name is required.");
+      return;
+    }
+
+    const emailCheck = validateEmail(formData.email);
+    if (!emailCheck.isValid) {
+      setEmailError(emailCheck.error);
+      toast.error(emailCheck.error);
+      return;
+    }
+
+    if (formData.password.length < 6) {
+      toast.error("Password must be at least 6 characters long.");
+      return;
+    }
+
+    setEmailError("");
     setLoading(true);
 
-    const normalizedEmail = formData.email.trim().toLowerCase();
+    const normalizedEmail = emailCheck.email;
 
     try {
       const res = await fetch(`${API_URL}/send-otp-register`, {
@@ -153,7 +186,7 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} noValidate className="space-y-5">
         <div className="space-y-4">
           {/* Full Name Field */}
           <div className="space-y-1.5">
@@ -187,8 +220,18 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
             >
               Email Address
             </label>
-            <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-purple-100 bg-purple-50/30 hover:bg-white hover:border-purple-200 focus-within:bg-white focus-within:border-purple-500 focus-within:ring-4 focus-within:ring-purple-500/10 transition-all duration-200">
-              <Mail className="w-4 h-4 text-purple-500 shrink-0" />
+            <div
+              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl border bg-purple-50/30 hover:bg-white focus-within:bg-white focus-within:ring-4 transition-all duration-200 ${
+                emailError
+                  ? "border-rose-300 focus-within:border-rose-500 focus-within:ring-rose-500/10"
+                  : "border-purple-100 hover:border-purple-200 focus-within:border-purple-500 focus-within:ring-purple-500/10"
+              }`}
+            >
+              <Mail
+                className={`w-4 h-4 shrink-0 ${
+                  emailError ? "text-rose-500" : "text-purple-500"
+                }`}
+              />
               <input
                 id="signup-email"
                 type="email"
@@ -196,11 +239,18 @@ const Signup = ({ onSubmit, onSwitchMode }) => {
                 placeholder="alex@example.com"
                 value={formData.email}
                 onChange={handleChange}
+                onBlur={handleEmailBlur}
+                aria-invalid={Boolean(emailError)}
                 className="w-full bg-transparent text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none"
                 required
                 autoComplete="email"
               />
             </div>
+            {emailError && (
+              <p role="alert" className="text-xs text-rose-600 font-medium">
+                {emailError}
+              </p>
+            )}
           </div>
 
           {/* Password Field + Live Strength Indicator */}

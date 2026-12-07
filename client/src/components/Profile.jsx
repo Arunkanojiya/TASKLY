@@ -5,6 +5,7 @@ import { toast } from 'react-toastify';
 import { BACK_BUTTON, DANGER_BTN, FULL_BUTTON, INPUT_WRAPPER, personalFields, SECTION_WRAPPER, securityFields } from '../assets/dummay';
 import { ChevronLeft, Lock, LogOut, Save, Shield, UserCircle } from 'lucide-react';
 import axios from 'axios';
+import { validateEmail } from '../utils/emailValidation';
 
 const API_URL = 'https://taskly-1i5r.onrender.com';
 
@@ -44,20 +45,25 @@ const Profile = ({ user, setCurrentUser, onLogout }) => {
 
   const saveProfile = async (e) => {
     e.preventDefault();
+    const emailCheck = validateEmail(profile.email);
+    if (!profile.name.trim()) return toast.error('Full name is required');
+    if (!emailCheck.isValid) return toast.error(emailCheck.error);
+
     try {
       const token = localStorage.getItem('token');
       const { data } = await axios.put(
         `${API_URL}/api/users/profile`,
-        { name: profile.name, email: profile.email },
+        { name: profile.name.trim(), email: emailCheck.email },
         { headers: { Authorization: `Bearer ${token}` } }
       );
       if (data.success) {
+        setProfile({ name: profile.name.trim(), email: emailCheck.email });
         setCurrentUser(prev => {
           const updated = {
             ...prev,
-            name: profile.name,
-            email: profile.email,
-            avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.name)}&background=random`,
+            name: profile.name.trim(),
+            email: emailCheck.email,
+            avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.name.trim())}&background=random`,
           };
           localStorage.setItem('user', JSON.stringify(updated));
           return updated;

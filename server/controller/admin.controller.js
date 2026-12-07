@@ -1,19 +1,34 @@
 import { User } from "../model/user.model.js";
 import { Task } from "../model/task.model.js";
 import bcrypt from "bcryptjs";
+import { validateEmail } from "../utils/emailValidation.js";
 
 // Add new user
 export const addUserController = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
-    if (!name || !email || !password) return res.status(400).json({ success: false, message: 'All fields are required' });
+    const trimmedName = typeof req.body.name === "string" ? req.body.name.trim() : "";
+    const emailCheck = validateEmail(req.body.email);
+    const password = typeof req.body.password === "string" ? req.body.password : "";
 
-    const existingUser = await User.findOne({ email });
-    if (existingUser) return res.status(400).json({ success: false, message: 'Email already in use' });
+    if (!trimmedName || !emailCheck.email || !password) {
+      return res.status(400).json({ success: false, message: "All fields are required" });
+    }
+    if (!emailCheck.isValid) {
+      return res.status(400).json({ success: false, message: emailCheck.error });
+    }
+
+    const existingUser = await User.findOne({ email: emailCheck.email });
+    if (existingUser) return res.status(400).json({ success: false, message: "Email already in use" });
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    const newUser = await User.create({ name, email, password: hashedPassword, role: "user", blocked: false });
+    const newUser = await User.create({
+      name: trimmedName,
+      email: emailCheck.email,
+      password: hashedPassword,
+      role: "user",
+      blocked: false,
+    });
 
     res.status(201).json({
       success: true,
@@ -102,8 +117,21 @@ export const updateAdminProfile = async (req, res) => {
     const admin = await User.findById(req.user.id);
     if (!admin) return res.status(404).json({ success: false, message: "Admin not found" });
 
-    admin.name = req.body.name || admin.name;
-    admin.email = req.body.email || admin.email;
+    if (req.body.email !== undefined) {
+      const emailCheck = validateEmail(req.body.email);
+      if (!emailCheck.isValid) {
+        return res.status(400).json({ success: false, message: emailCheck.error });
+      }
+      const duplicate = await User.findOne({ email: emailCheck.email, _id: { $ne: req.user.id } });
+      if (duplicate) {
+        return res.status(400).json({ success: false, message: "Email already in use" });
+      }
+      admin.email = emailCheck.email;
+    }
+
+    if (typeof req.body.name === "string" && req.body.name.trim()) {
+      admin.name = req.body.name.trim();
+    }
 
     if (req.body.password) {
       admin.password = await bcrypt.hash(req.body.password, 10);

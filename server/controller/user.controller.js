@@ -1,8 +1,8 @@
 import { User } from "../model/user.model.js";
-import validator from "validator";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { generateOtp, sendEmail } from "../utils/mail.js";
+import { normalizeEmail, validateEmail } from "../utils/emailValidation.js";
 
 const BCRYPT_SALT_ROUNDS = 10;
 const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
@@ -10,9 +10,6 @@ const UNVERIFIED_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds between OTP requests
 const OTP_RATE_WINDOW_MS = 60 * 60 * 1000; // 1 hour window
 const OTP_MAX_REQUESTS_PER_WINDOW = 5;
-
-const normalizeEmail = (email) =>
-  typeof email === "string" ? email.trim().toLowerCase() : "";
 
 const checkOtpRateLimit = (user, now = Date.now()) => {
   if (user.otpLastSentAt) {
@@ -67,15 +64,16 @@ const applyOtpState = async (user, now = Date.now()) => {
 export const sendRegisterOtpController = async (req, res) => {
   try {
     const trimmedName = typeof req.body.name === "string" ? req.body.name.trim() : "";
-    const normalizedEmail = normalizeEmail(req.body.email);
+    const emailCheck = validateEmail(req.body.email);
+    const normalizedEmail = emailCheck.email;
     const password = typeof req.body.password === "string" ? req.body.password : "";
 
     if (!trimmedName || !normalizedEmail || !password) {
       return res.status(400).json({ success: false, message: "All fields are required" });
     }
 
-    if (!validator.isEmail(normalizedEmail)) {
-      return res.status(400).json({ success: false, message: "Please provide a valid email address" });
+    if (!emailCheck.isValid) {
+      return res.status(400).json({ success: false, message: emailCheck.error });
     }
 
     if (password.length < 6) {
@@ -192,7 +190,9 @@ export const sendRegisterOtpController = async (req, res) => {
 // ---------------------------
 export const verifyRegisterOtpController = async (req, res) => {
   try {
-    const normalizedEmail = normalizeEmail(req.body.email);
+    const hasEmail = req.body.email !== undefined && req.body.email !== null && String(req.body.email).trim() !== "";
+    const emailCheck = validateEmail(req.body.email);
+    const normalizedEmail = emailCheck.email;
     const { userId } = req.body;
     const submittedOtp = typeof req.body.otp === "string" || typeof req.body.otp === "number"
       ? String(req.body.otp).trim()
@@ -200,6 +200,10 @@ export const verifyRegisterOtpController = async (req, res) => {
 
     if ((!normalizedEmail && !userId) || !submittedOtp) {
       return res.status(400).json({ success: false, message: "Email and OTP are required" });
+    }
+
+    if (hasEmail && !emailCheck.isValid) {
+      return res.status(400).json({ success: false, message: emailCheck.error });
     }
 
     if (!/^\d{6}$/.test(submittedOtp)) {
@@ -270,15 +274,17 @@ export const verifyRegisterOtpController = async (req, res) => {
 // ---------------------------
 export const resendOtpController = async (req, res) => {
   try {
-    const normalizedEmail = normalizeEmail(req.body.email);
+    const hasEmail = req.body.email !== undefined && req.body.email !== null && String(req.body.email).trim() !== "";
+    const emailCheck = validateEmail(req.body.email);
+    const normalizedEmail = emailCheck.email;
     const { userId } = req.body;
 
     if (!normalizedEmail && !userId) {
       return res.status(400).json({ success: false, message: "Email is required" });
     }
 
-    if (normalizedEmail && !validator.isEmail(normalizedEmail)) {
-      return res.status(400).json({ success: false, message: "Please provide a valid email address" });
+    if (hasEmail && !emailCheck.isValid) {
+      return res.status(400).json({ success: false, message: emailCheck.error });
     }
 
     const user = normalizedEmail
@@ -336,11 +342,16 @@ export const resendOtpController = async (req, res) => {
 // ---------------------------
 export const loginController = async (req, res) => {
   try {
-    const normalizedEmail = normalizeEmail(req.body.email);
+    const emailCheck = validateEmail(req.body.email);
+    const normalizedEmail = emailCheck.email;
     const password = typeof req.body.password === "string" ? req.body.password : "";
 
     if (!normalizedEmail || !password) {
       return res.status(400).json({ success: false, message: "Email and password are required" });
+    }
+
+    if (!emailCheck.isValid) {
+      return res.status(400).json({ success: false, message: emailCheck.error });
     }
 
     const user = await User.findOne({ email: normalizedEmail });
@@ -419,10 +430,15 @@ export const getCurrentUserController = async (req, res) => {
 export const updateProfileController = async (req, res) => {
   try {
     const trimmedName = typeof req.body.name === "string" ? req.body.name.trim() : "";
-    const normalizedEmail = normalizeEmail(req.body.email);
+    const emailCheck = validateEmail(req.body.email);
+    const normalizedEmail = emailCheck.email;
 
-    if (!trimmedName || !normalizedEmail || !validator.isEmail(normalizedEmail)) {
-      return res.status(400).json({ success: false, message: "Invalid details" });
+    if (!trimmedName || !normalizedEmail) {
+      return res.status(400).json({ success: false, message: "Name and email are required" });
+    }
+
+    if (!emailCheck.isValid) {
+      return res.status(400).json({ success: false, message: emailCheck.error });
     }
 
     const exists = await User.findOne({ email: normalizedEmail, _id: { $ne: req.user.id } });
